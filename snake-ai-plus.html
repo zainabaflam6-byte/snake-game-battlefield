@@ -1,0 +1,547 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>贪吃蛇 — AI 增强版</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body {
+  background: #0a0a0a;
+  color: #e0e0e0;
+  font-family: 'Courier New', monospace;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 100vh;
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+}
+#header {
+  display: flex;
+  gap: 40px;
+  margin-bottom: 12px;
+  font-size: 18px;
+}
+#header span { color: #00ff88; }
+canvas {
+  border: 2px solid #1a3a2a;
+  border-radius: 4px;
+  box-shadow: 0 0 30px rgba(0,255,136,0.1);
+}
+#overlay {
+  display: none;
+  position: absolute;
+  top: 0; left: 0; right: 0; bottom: 0;
+  background: rgba(0,0,0,0.85);
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  z-index: 10;
+}
+#overlay.active { display: flex; }
+#overlay h1 {
+  font-size: 36px;
+  color: #ff4444;
+  margin-bottom: 8px;
+}
+#overlay .score-display {
+  font-size: 22px;
+  color: #e0e0e0;
+  margin-bottom: 24px;
+}
+#overlay .score-display span { color: #00ff88; }
+#restart-btn {
+  background: #00ff88;
+  color: #0a0a0a;
+  border: none;
+  padding: 12px 32px;
+  font-size: 18px;
+  font-family: 'Courier New', monospace;
+  font-weight: bold;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: transform 0.1s, box-shadow 0.1s;
+}
+#restart-btn:hover {
+  transform: scale(1.05);
+  box-shadow: 0 0 20px rgba(0,255,136,0.4);
+}
+#controls {
+  display: none;
+  margin-top: 16px;
+  position: relative;
+  width: 180px;
+  height: 180px;
+}
+.d-btn {
+  position: absolute;
+  width: 56px;
+  height: 56px;
+  background: rgba(0,255,136,0.15);
+  border: 2px solid rgba(0,255,136,0.4);
+  border-radius: 12px;
+  color: #00ff88;
+  font-size: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: background 0.1s;
+}
+.d-btn:active { background: rgba(0,255,136,0.4); }
+#btn-up    { top: 0;   left: 50%; transform: translateX(-50%); }
+#btn-down  { bottom: 0; left: 50%; transform: translateX(-50%); }
+#btn-left  { left: 0;  top: 50%; transform: translateY(-50%); }
+#btn-right { right: 0; top: 50%; transform: translateY(-50%); }
+@media (hover: none) and (pointer: coarse) {
+  #controls { display: block; }
+}
+
+/* === AI 按钮 === */
+#ai-btn {
+  position: fixed; top: 12px; right: 12px; z-index: 999;
+  padding: 10px 18px; font-size: 15px; font-family: 'Courier New', monospace;
+  border: 2px solid #00ff88; border-radius: 8px;
+  background: rgba(0,255,136,0.1); color: #00ff88;
+  cursor: pointer; transition: all 0.2s;
+}
+#ai-btn:hover { background: rgba(0,255,136,0.25); box-shadow: 0 0 20px rgba(0,255,136,0.4); }
+#ai-btn.active { background: rgba(255,68,68,0.2); border-color: #ff4444; color: #ff4444; }
+#ai-btn.active:hover { background: rgba(255,68,68,0.35); box-shadow: 0 0 20px rgba(255,68,68,0.4); }
+</style>
+</head>
+<body>
+<div id="header">
+  <div>分数: <span id="score">0</span></div>
+  <div>最高: <span id="highscore">0</span></div>
+</div>
+<div style="position:relative;display:inline-block;">
+  <canvas id="game"></canvas>
+  <div id="overlay">
+    <h1>游戏结束</h1>
+    <div class="score-display">分数: <span id="final-score">0</span></div>
+    <button id="restart-btn">再来一局</button>
+  </div>
+</div>
+<div id="controls">
+  <div class="d-btn" id="btn-up">&#9650;</div>
+  <div class="d-btn" id="btn-down">&#9660;</div>
+  <div class="d-btn" id="btn-left">&#9664;</div>
+  <div class="d-btn" id="btn-right">&#9654;</div>
+</div>
+<button id="ai-btn">🤖 哈密尔顿回路</button>
+
+<script>
+// ==================== 游戏引擎 ====================
+const GRID = 20;
+const COLS = 20;
+const ROWS = 20;
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+canvas.width = COLS * GRID;
+canvas.height = ROWS * GRID;
+
+const scoreEl = document.getElementById('score');
+const highscoreEl = document.getElementById('highscore');
+const overlay = document.getElementById('overlay');
+const finalScoreEl = document.getElementById('final-score');
+const restartBtn = document.getElementById('restart-btn');
+const aiBtn = document.getElementById('ai-btn');
+
+let snake, dir, nextDir, food, score, highScore, speed, gameOver, particles, animFrame;
+let aiActive = false;
+let lastTime = 0, accumulator = 0;
+
+highScore = parseInt(localStorage.getItem('snake_high') || '0');
+highscoreEl.textContent = highScore;
+
+function init() {
+  snake = [{ x: 10, y: 10 }, { x: 9, y: 10 }, { x: 8, y: 10 }];
+  dir = { x: 1, y: 0 };
+  nextDir = { x: 1, y: 0 };
+  score = 0;
+  speed = 150;
+  gameOver = false;
+  particles = [];
+  scoreEl.textContent = '0';
+  overlay.classList.remove('active');
+  placeFood();
+  if (animFrame) cancelAnimationFrame(animFrame);
+  lastTime = 0;
+  accumulator = 0;
+  animFrame = requestAnimationFrame(loop);
+}
+
+function placeFood() {
+  let pos;
+  do {
+    pos = { x: Math.floor(Math.random() * COLS), y: Math.floor(Math.random() * ROWS) };
+  } while (snake.some(s => s.x === pos.x && s.y === pos.y));
+  food = pos;
+}
+
+function spawnParticles(x, y) {
+  const colors = ['#ff6622', '#ffaa00', '#ff4444', '#ffcc00', '#ff8844'];
+  for (let i = 0; i < 18; i++) {
+    const angle = Math.random() * Math.PI * 2;
+    const spd = 1 + Math.random() * 3;
+    particles.push({
+      x: x * GRID + GRID / 2,
+      y: y * GRID + GRID / 2,
+      vx: Math.cos(angle) * spd,
+      vy: Math.sin(angle) * spd,
+      life: 1,
+      decay: 0.02 + Math.random() * 0.02,
+      size: 2 + Math.random() * 3,
+      color: colors[Math.floor(Math.random() * colors.length)]
+    });
+  }
+}
+
+function updateParticles() {
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.x += p.vx;
+    p.y += p.vy;
+    p.life -= p.decay;
+    if (p.life <= 0) particles.splice(i, 1);
+  }
+}
+
+function drawParticles() {
+  for (const p of particles) {
+    ctx.globalAlpha = p.life;
+    ctx.fillStyle = p.color;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.size * p.life, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawGrid() {
+  ctx.strokeStyle = 'rgba(255,255,255,0.03)';
+  ctx.lineWidth = 0.5;
+  for (let x = 0; x <= COLS; x++) {
+    ctx.beginPath(); ctx.moveTo(x * GRID, 0); ctx.lineTo(x * GRID, ROWS * GRID); ctx.stroke();
+  }
+  for (let y = 0; y <= ROWS; y++) {
+    ctx.beginPath(); ctx.moveTo(0, y * GRID); ctx.lineTo(COLS * GRID, y * GRID); ctx.stroke();
+  }
+}
+
+function drawSnake() {
+  for (let i = 0; i < snake.length; i++) {
+    const s = snake[i];
+    const t = i / Math.max(snake.length, 1);
+    const g = Math.floor(255 - t * 120);
+    const b = Math.floor(136 - t * 80);
+    ctx.fillStyle = `rgb(0,${g},${b})`;
+    ctx.shadowColor = '#00ff88';
+    ctx.shadowBlur = i === 0 ? 12 : 4;
+    ctx.fillRect(s.x * GRID + 1, s.y * GRID + 1, GRID - 2, GRID - 2);
+    ctx.shadowBlur = 0;
+  }
+}
+
+function drawFood() {
+  const pulse = 0.6 + Math.sin(Date.now() / 200) * 0.4;
+  ctx.shadowColor = '#ff4444';
+  ctx.shadowBlur = 15 * pulse;
+  ctx.fillStyle = '#ff4444';
+  ctx.beginPath();
+  ctx.arc(food.x * GRID + GRID / 2, food.y * GRID + GRID / 2, GRID / 2 - 2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.shadowBlur = 0;
+}
+
+function loop(time) {
+  if (gameOver) return;
+  const dt = time - lastTime;
+  lastTime = time;
+  accumulator += dt;
+
+  if (accumulator >= speed) {
+    accumulator = 0;
+    update();
+  }
+
+  ctx.fillStyle = '#0a0a0a';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  drawGrid();
+  drawFood();
+  drawSnake();
+  updateParticles();
+  drawParticles();
+  drawAIDebug();
+
+  animFrame = requestAnimationFrame(loop);
+}
+
+function update() {
+  dir = nextDir;
+  const head = { x: snake[0].x + dir.x, y: snake[0].y + dir.y };
+
+  if (head.x < 0 || head.x >= COLS || head.y < 0 || head.y >= ROWS ||
+      snake.some(s => s.x === head.x && s.y === head.y)) {
+    endGame();
+    return;
+  }
+
+  snake.unshift(head);
+
+  if (head.x === food.x && head.y === food.y) {
+    score++;
+    scoreEl.textContent = score;
+    if (score > highScore) {
+      highScore = score;
+      highscoreEl.textContent = highScore;
+      localStorage.setItem('snake_high', highScore);
+    }
+    speed = Math.max(50, 150 - (score - 1) * 5);
+    spawnParticles(food.x, food.y);
+    placeFood();
+  } else {
+    snake.pop();
+  }
+}
+
+function endGame() {
+  gameOver = true;
+  finalScoreEl.textContent = score;
+  overlay.classList.add('active');
+}
+
+function setDir(x, y) {
+  if (x === -dir.x && y === -dir.y) return; // 防 180° 掉头
+  nextDir = { x, y };
+}
+
+document.addEventListener('keydown', e => {
+  if (aiActive) return; // AI 模式下禁用键盘方向
+  switch (e.key) {
+    case 'ArrowUp':    case 'w': case 'W': e.preventDefault(); setDir(0, -1); break;
+    case 'ArrowDown':  case 's': case 'S': e.preventDefault(); setDir(0, 1);  break;
+    case 'ArrowLeft':  case 'a': case 'A': e.preventDefault(); setDir(-1, 0); break;
+    case 'ArrowRight': case 'd': case 'D': e.preventDefault(); setDir(1, 0);  break;
+  }
+});
+
+document.getElementById('btn-up').addEventListener('touchstart', e => { e.preventDefault(); setDir(0, -1); });
+document.getElementById('btn-down').addEventListener('touchstart', e => { e.preventDefault(); setDir(0, 1); });
+document.getElementById('btn-left').addEventListener('touchstart', e => { e.preventDefault(); setDir(-1, 0); });
+document.getElementById('btn-right').addEventListener('touchstart', e => { e.preventDefault(); setDir(1, 0); });
+
+restartBtn.addEventListener('click', init);
+
+// ==================== AI 外挂引擎 — 哈密尔顿回路 ====================
+// 20×20 蛇形回路，包含全部 400 格。蛇沿回路走永远不会困死。
+// 同时 BFS 找近道：安全时抄近路直奔食物，不安全时沿回路保命。
+
+const TOTAL = COLS * ROWS;             // 400
+const cycleIdx = [];                   // cycleIdx[y][x] = 0~399
+
+// 预计算蛇形哈密尔顿回路序号
+(function buildCycle() {
+  for (let y = 0; y < ROWS; y++) {
+    cycleIdx[y] = [];
+    for (let x = 0; x < COLS; x++) {
+      // 偶数行左→右，奇数行右→左
+      cycleIdx[y][x] = y * COLS + (y % 2 === 0 ? x : COLS - 1 - x);
+    }
+  }
+  // 回路闭合：最后一个格 (19,0) idx=399 → (0,0) idx=0
+})();
+
+// 沿回路往前走 distance 步后的索引
+function cycleForward(idx, dist) {
+  return (idx + dist) % TOTAL;
+}
+
+let aiDebugPath = [];
+let aiReason = '';
+
+// BFS 寻路
+function bfs(start, target, obstacles) {
+  const visited = Array.from({ length: ROWS }, () => Array(COLS).fill(false));
+  const parent = Array.from({ length: ROWS }, () => Array(COLS).fill(null));
+  for (const o of obstacles) {
+    if (o.y >= 0 && o.y < ROWS && o.x >= 0 && o.x < COLS) visited[o.y][o.x] = true;
+  }
+  visited[start.y][start.x] = false;
+  const queue = [start];
+  visited[start.y][start.x] = true;
+
+  while (queue.length) {
+    const cur = queue.shift();
+    if (cur.x === target.x && cur.y === target.y) {
+      const path = [];
+      let p = cur;
+      while (p && !(p.x === start.x && p.y === start.y)) {
+        path.unshift(p);
+        p = parent[p.y][p.x];
+      }
+      return path;
+    }
+    for (const [dx, dy] of [[0, -1], [0, 1], [-1, 0], [1, 0]]) {
+      const nx = cur.x + dx, ny = cur.y + dy;
+      if (nx >= 0 && nx < COLS && ny >= 0 && ny < ROWS && !visited[ny][nx]) {
+        visited[ny][nx] = true;
+        parent[ny][nx] = cur;
+        queue.push({ x: nx, y: ny });
+      }
+    }
+  }
+  return null;
+}
+
+function canEscapeAfterEating(snake, pathToFood) {
+  const newHead = pathToFood[pathToFood.length - 1];
+  const newBody = [...pathToFood.slice(0, -1), ...snake];
+  newBody.pop();
+  const escape = bfs(newHead, newBody[newBody.length - 1], newBody.slice(1, -1));
+  return escape !== null;
+}
+
+function decideAI() {
+  if (!snake || !food || gameOver) return null;
+  const head = snake[0];
+  const headIdx = cycleIdx[head.y][head.x];
+  const foodIdx = cycleIdx[food.y][food.x];
+  const body = snake;
+  const L = body.length;
+
+  // ---- 策略1: BFS 近道 → 安全就直接冲 ----
+  const path = bfs(head, food, body.slice(1));
+  if (path && path.length > 0) {
+    const snakeLenOK = L < TOTAL * 0.75;
+    const safe = snakeLenOK ? canEscapeAfterEating(snake, path) : true;
+    if (safe) {
+      aiDebugPath = path;
+      aiReason = `近道取食 (${path.length}步) · 安全✓`;
+      return { x: path[0].x - head.x, y: path[0].y - head.y };
+    }
+  }
+
+  // ---- 策略2: 哈密尔顿回路 ----
+  const dirs = [{ x: 0, y: -1 }, { x: 0, y: 1 }, { x: -1, y: 0 }, { x: 1, y: 0 }];
+
+  // 尾沿回路前向离头的距离 = 可安全抄近道的最大步数
+  const tailIdx = cycleIdx[body[L - 1].y][body[L - 1].x];
+  const maxAdvance = (tailIdx - headIdx - 1 + TOTAL) % TOTAL; // 头到尾之间的空格数
+
+  // 食物在头的前方吗？（含回路环绕）
+  const foodDistForward = (foodIdx - headIdx + TOTAL) % TOTAL;
+  const foodInRange = foodDistForward <= maxAdvance && foodDistForward > 0;
+
+  let bestDir = null;
+  let bestScore = -Infinity;
+
+  for (const d of dirs) {
+    const nx = head.x + d.x, ny = head.y + d.y;
+    if (nx < 0 || nx >= COLS || ny < 0 || ny >= ROWS) continue;
+    if (body.some(s => s.x === nx && s.y === ny)) continue;
+
+    const nIdx = cycleIdx[ny][nx];
+    const advance = (nIdx - headIdx + TOTAL) % TOTAL;
+
+    // 跳过原地（不可能）和越过蛇尾
+    if (advance <= 0 || advance > maxAdvance) continue;
+
+    // 关键：不允许回路环绕抄近道（advance>1 且 nIdx<=headIdx 说明绕回了）
+    // 但 advance=1 永远合法——它是回路上的自然下一步
+    if (advance > 1 && nIdx <= headIdx) continue;
+
+    // 评分：越靠近食物越好
+    const distToFood = foodInRange && advance <= foodDistForward
+      ? foodDistForward - advance       // 抄近道后离食物还差几步
+      : TOTAL;                          // 食物不在可达范围
+
+    // 高评分 = 大步前进 + 贴近食物
+    const score = advance * 0.001 - distToFood;
+    if (score > bestScore) {
+      bestScore = score;
+      bestDir = d;
+    }
+  }
+
+  if (bestDir) {
+    const bestNIdx = cycleIdx[head.y + bestDir.y][head.x + bestDir.x];
+    const bestAdvance = (bestNIdx - headIdx + TOTAL) % TOTAL;
+    aiDebugPath = [];
+    aiReason = `哈密向前 · +${bestAdvance} · ${headIdx}→${bestNIdx} · 尾${tailIdx}`;
+    return bestDir;
+  }
+
+  aiReason = '无路可走';
+  return null;
+}
+
+function drawAIDebug() {
+  if (!aiActive) return;
+  // 画回路热力：离蛇头越远越亮
+  const headIdx = snake ? cycleIdx[snake[0].y][snake[0].x] : 0;
+  for (let y = 0; y < ROWS; y++) {
+    for (let x = 0; x < COLS; x++) {
+      const ci = cycleIdx[y][x];
+      const dist = (ci - headIdx + TOTAL) % TOTAL;
+      const alpha = dist / TOTAL * 0.08;
+      if (alpha > 0.001) {
+        ctx.fillStyle = `rgba(0,255,136,${alpha.toFixed(3)})`;
+        ctx.fillRect(x * GRID + 1, y * GRID + 1, GRID - 2, GRID - 2);
+      }
+    }
+  }
+  // 食物高亮
+  if (food) {
+    ctx.strokeStyle = 'rgba(255,255,255,0.3)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(food.x * GRID + 1, food.y * GRID + 1, GRID - 2, GRID - 2);
+  }
+  if (aiReason) {
+    ctx.fillStyle = 'rgba(0,255,136,0.7)';
+    ctx.font = '11px "Courier New", monospace';
+    ctx.fillText('AI: ' + aiReason, 8, canvas.height - 8);
+  }
+}
+
+// AI 注入
+const _origUpdate2 = update;
+update = function () {
+  if (aiActive && !gameOver) {
+    const decision = decideAI();
+    if (decision) {
+      nextDir = decision;
+    }
+  }
+  _origUpdate2();
+};
+
+aiBtn.addEventListener('click', () => {
+  aiActive = !aiActive;
+  if (aiActive) {
+    aiBtn.textContent = '🤖 哈密回路运行中...';
+    aiBtn.classList.add('active');
+  } else {
+    aiBtn.textContent = '🤖 哈密尔顿回路';
+    aiBtn.classList.remove('active');
+    aiDebugPath = [];
+    aiReason = '';
+  }
+});
+
+const _origInit2 = init;
+init = function () {
+  aiDebugPath = [];
+  aiReason = '';
+  _origInit2();
+};
+
+init();
+</script>
+</body>
+</html>

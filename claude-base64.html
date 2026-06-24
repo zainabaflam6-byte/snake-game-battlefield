@@ -1,0 +1,742 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Base64 Codec — Claude Edition</title>
+<style>
+  /* ===== CSS Variables ===== */
+  :root {
+    --bg: #0d0d14;
+    --surface: #161622;
+    --surface-raised: #1e1e30;
+    --border: #2a2a3e;
+    --border-focus: #7c6ff7;
+    --text: #e4e4f0;
+    --text-dim: #7c7c9a;
+    --text-muted: #4e4e64;
+    --accent: #7c6ff7;
+    --accent-glow: rgba(124,111,247,.25);
+    --green: #34d399;
+    --green-glow: rgba(52,211,153,.25);
+    --red: #f87171;
+    --red-glow: rgba(248,113,113,.2);
+    --amber: #fbbf24;
+    --radius-sm: 8px;
+    --radius: 14px;
+    --radius-lg: 18px;
+    --ease: cubic-bezier(.4,0,.2,1);
+    --ease-bounce: cubic-bezier(.34,1.56,.64,1);
+    --font-mono: 'Cascadia Code', 'JetBrains Mono', 'Fira Code', 'SF Mono', monospace;
+  }
+
+  /* ===== Reset & Base ===== */
+  *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+  html{height:100%}
+  body{
+    height:100%;
+    font-family:'Inter',system-ui,-apple-system,sans-serif;
+    background:var(--bg);
+    color:var(--text);
+    display:flex;flex-direction:column;
+    -webkit-font-smoothing:antialiased;
+  }
+  /* Subtle background grid */
+  body::before{
+    content:'';
+    position:fixed;inset:0;
+    background-image:
+      linear-gradient(rgba(255,255,255,.015) 1px,transparent 1px),
+      linear-gradient(90deg,rgba(255,255,255,.015) 1px,transparent 1px);
+    background-size:60px 60px;
+    pointer-events:none;z-index:0;
+  }
+
+  /* ===== Header ===== */
+  header{
+    position:relative;z-index:1;
+    padding:32px 24px 0;
+    text-align:center;
+  }
+  header .logo{
+    display:inline-flex;align-items:center;gap:10px;
+    font-size:1.5rem;font-weight:700;
+  }
+  header .logo .icon{
+    width:40px;height:40px;
+    background:linear-gradient(135deg,var(--accent),#a78bfa);
+    border-radius:var(--radius-sm);
+    display:flex;align-items:center;justify-content:center;
+    font-size:1.2rem;color:#fff;
+    box-shadow:0 0 20px var(--accent-glow);
+  }
+  header .logo span{
+    background:linear-gradient(135deg,#e4e4f0,#a78bfa);
+    -webkit-background-clip:text;-webkit-text-fill-color:transparent;
+  }
+  header .subtitle{font-size:.78rem;color:var(--text-dim);margin-top:4px;letter-spacing:.5px}
+
+  /* ===== Toolbar ===== */
+  .toolbar{
+    position:relative;z-index:1;
+    display:flex;justify-content:center;gap:6px;
+    padding:24px 24px 0;
+    flex-wrap:wrap;
+  }
+  .seg-group{display:flex;border-radius:var(--radius-sm);overflow:hidden;border:1px solid var(--border)}
+  .seg-btn{
+    padding:7px 16px;font-size:.78rem;font-weight:500;
+    background:var(--surface);color:var(--text-dim);
+    border:none;cursor:pointer;
+    transition:all .2s var(--ease);
+    position:relative;
+  }
+  .seg-btn+.seg-btn{border-left:1px solid var(--border)}
+  .seg-btn:first-child{border-radius:var(--radius-sm) 0 0 var(--radius-sm)}
+  .seg-btn:last-child{border-radius:0 var(--radius-sm) var(--radius-sm)}
+  .seg-btn:hover{color:var(--text);background:var(--surface-raised)}
+  .seg-btn.active{
+    background:rgba(124,111,247,.15);color:var(--accent);
+    box-shadow:inset 0 0 12px rgba(124,111,247,.08);
+  }
+  .seg-btn .dot{display:inline-block;width:6px;height:6px;border-radius:50%;margin-right:6px}
+  .seg-btn .dot.encode{background:var(--accent);box-shadow:0 0 6px var(--accent)}
+  .seg-btn .dot.decode{background:var(--green);box-shadow:0 0 6px var(--green)}
+
+  /* ===== Main Layout ===== */
+  .main{
+    position:relative;z-index:1;
+    flex:1;display:flex;gap:0;
+    padding:20px 24px 24px;
+    min-height:0;
+  }
+  @media(max-width:768px){
+    .main{flex-direction:column;gap:16px}
+    .swap-col{flex-direction:row!important;padding:0!important}
+    .swap-col .swap-btn{transform:rotate(90deg)!important}
+  }
+
+  /* ===== Panels ===== */
+  .panel{
+    flex:1;display:flex;flex-direction:column;
+    background:var(--surface);
+    border:1px solid var(--border);
+    border-radius:var(--radius);
+    overflow:hidden;
+    transition:border-color .25s var(--ease),box-shadow .25s var(--ease);
+    min-height:0;
+  }
+  .panel:focus-within{
+    border-color:var(--border-focus);
+    box-shadow:0 0 0 4px var(--accent-glow);
+  }
+  .panel-header{
+    display:flex;align-items:center;justify-content:space-between;
+    padding:12px 16px;
+    background:var(--surface-raised);
+    border-bottom:1px solid var(--border);
+    flex-shrink:0;
+  }
+  .panel-badge{
+    font-size:.68rem;font-weight:700;text-transform:uppercase;letter-spacing:1.8px;
+    padding:3px 10px;border-radius:20px;
+  }
+  .panel-badge.input{color:var(--accent);background:rgba(124,111,247,.1)}
+  .panel-badge.output{color:var(--green);background:rgba(52,211,153,.1)}
+  .panel-actions{display:flex;gap:4px}
+  .action-btn{
+    width:30px;height:30px;border-radius:6px;
+    border:1px solid transparent;background:transparent;
+    color:var(--text-dim);cursor:pointer;font-size:.8rem;
+    display:flex;align-items:center;justify-content:center;
+    transition:all .2s var(--ease);position:relative;
+    font-family:inherit;
+  }
+  .action-btn:hover{border-color:var(--border);background:var(--surface);color:var(--text)}
+  .action-btn:active{transform:scale(.93)}
+  .action-btn.done{color:var(--green);border-color:var(--green)}
+  .action-btn .tooltip{
+    position:absolute;bottom:calc(100% + 8px);left:50%;transform:translateX(-50%) scale(.8);
+    background:var(--surface-raised);border:1px solid var(--border);
+    color:var(--text);font-size:.7rem;padding:4px 10px;border-radius:4px;
+    white-space:nowrap;pointer-events:none;
+    opacity:0;transition:all .2s var(--ease);
+  }
+  .action-btn:hover .tooltip{opacity:1;transform:translateX(-50%) scale(1)}
+
+  /* ===== Drop Zone ===== */
+  .drop-overlay{
+    position:relative;flex:1;min-height:0;display:flex;
+  }
+  .drop-zone{
+    position:absolute;inset:8px;
+    border:2px dashed var(--border);
+    border-radius:var(--radius-sm);
+    display:none;flex-direction:column;
+    align-items:center;justify-content:center;
+    gap:8px;cursor:pointer;
+    transition:all .3s var(--ease);
+    z-index:2;
+  }
+  .drop-zone.show{display:flex}
+  .drop-zone.dragover{border-color:var(--accent);background:rgba(124,111,247,.06)}
+  .drop-zone .dz-icon{font-size:2.5rem;opacity:.35}
+  .drop-zone .dz-text{font-size:.82rem;color:var(--text-dim)}
+  .drop-zone .dz-hint{font-size:.7rem;color:var(--text-muted)}
+
+  /* ===== Textarea ===== */
+  .editor-wrap{
+    position:relative;flex:1;min-height:0;
+  }
+  textarea{
+    width:100%;height:100%;display:block;
+    background:transparent;border:none;outline:none;
+    padding:16px;color:var(--text);
+    font-family:var(--font-mono);font-size:.85rem;
+    line-height:1.7;resize:none;
+    tab-size:2;
+    transition:opacity .2s var(--ease);
+  }
+  textarea::placeholder{color:var(--text-muted)}
+  textarea.hidden{opacity:0;pointer-events:none}
+
+  /* ===== Footer bar ===== */
+  .panel-footer{
+    display:flex;align-items:center;justify-content:space-between;
+    padding:8px 16px;border-top:1px solid var(--border);
+    font-size:.68rem;color:var(--text-dim);
+    flex-shrink:0;
+    background:var(--surface-raised);
+  }
+  .char-count{display:flex;gap:8px}
+  .char-count .val{color:var(--text);font-weight:600;font-variant-numeric:tabular-nums}
+
+  /* ===== Swap Column ===== */
+  .swap-col{
+    display:flex;flex-direction:column;justify-content:center;
+    align-items:center;padding:0 4px;gap:8px;flex-shrink:0;
+  }
+  .swap-btn{
+    width:40px;height:40px;border-radius:50%;
+    border:1px solid var(--border);background:var(--surface);
+    color:var(--text-dim);cursor:pointer;font-size:1.1rem;
+    display:flex;align-items:center;justify-content:center;
+    transition:all .35s var(--ease);position:relative;
+  }
+  .swap-btn:hover{border-color:var(--accent);color:var(--accent);transform:rotate(180deg)}
+  .swap-btn:hover::after{
+    content:'';position:absolute;inset:-6px;border-radius:50%;
+    background:var(--accent-glow);filter:blur(12px);z-index:-1;
+  }
+  .key-hint{
+    font-size:.6rem;color:var(--text-muted);text-align:center;white-space:nowrap;
+  }
+
+  /* ===== Status ===== */
+  .status-bar{
+    position:relative;z-index:1;
+    display:flex;justify-content:center;align-items:center;
+    padding:0 24px 16px;gap:8px;
+  }
+  .status-pill{
+    font-size:.73rem;padding:5px 14px;border-radius:20px;
+    background:var(--surface-raised);border:1px solid var(--border);
+    color:var(--text-dim);display:flex;align-items:center;gap:6px;
+    transition:all .3s var(--ease);
+    opacity:0;transform:translateY(6px);
+  }
+  .status-pill.show{opacity:1;transform:translateY(0)}
+  .status-pill.success{border-color:var(--green);color:var(--green);box-shadow:0 0 16px var(--green-glow)}
+  .status-pill.error{border-color:var(--red);color:var(--red);box-shadow:0 0 16px var(--red-glow)}
+  .status-dot{width:7px;height:7px;border-radius:50%}
+  .status-dot.ok{background:var(--green);animation:pulse 2s infinite}
+  .status-dot.err{background:var(--red)}
+  @keyframes pulse{0%,100%{opacity:1}50%{opacity:.3}}
+
+  /* ===== Toast ===== */
+  .toast{
+    position:fixed;bottom:24px;left:50%;z-index:100;
+    transform:translateX(-50%) translateY(16px);
+    padding:10px 22px;border-radius:24px;
+    background:var(--surface-raised);border:1px solid var(--border);
+    color:var(--text);font-size:.8rem;font-weight:500;
+    pointer-events:none;opacity:0;
+    transition:all .35s var(--ease-bounce);
+    box-shadow:0 8px 32px rgba(0,0,0,.4);
+  }
+  .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+  .toast .emoji{margin-right:6px}
+
+  /* ===== Animations ===== */
+  @keyframes slideUp{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:translateY(0)}}
+  .panel{animation:slideUp .5s var(--ease) both}
+  .panel:nth-child(3){animation-delay:.08s}
+
+  @keyframes flash{0%{background:rgba(124,111,247,.2)}100%{background:transparent}}
+  .flash{animation:flash .5s var(--ease)}
+
+  /* ===== Config row ===== */
+  .config-row{display:flex;align-items:center;gap:10px;margin-left:8px}
+  .config-check{display:flex;align-items:center;gap:5px;font-size:.7rem;color:var(--text-dim);cursor:pointer}
+  .config-check input{accent-color:var(--accent);width:14px;height:14px}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="logo">
+    <div class="icon">64</div>
+    <span>Base64 Codec</span>
+  </div>
+  <p class="subtitle">Encode · Decode · Convert — in real time</p>
+</header>
+
+<div class="toolbar">
+  <div class="seg-group" id="dirGroup">
+    <button class="seg-btn active" data-dir="encode">
+      <span class="dot encode"></span>Encode
+    </button>
+    <button class="seg-btn" data-dir="decode">
+      <span class="dot decode"></span>Decode
+    </button>
+  </div>
+  <div class="seg-group" id="modeGroup">
+    <button class="seg-btn active" data-mode="text">
+      <span style="font-size:1em">&#9998;</span> Text
+    </button>
+    <button class="seg-btn" data-mode="file">
+      <span style="font-size:1em">&#128196;</span> File
+    </button>
+  </div>
+  <label class="config-check">
+    <input type="checkbox" id="urlSafe" onchange="convert()"> URL-safe
+  </label>
+  <label class="config-check">
+    <input type="checkbox" id="lineWrap" checked onchange="convert()"> 76-char wrap
+  </label>
+</div>
+
+<div class="main">
+  <!-- ===== INPUT PANEL ===== -->
+  <div class="panel" id="panelInput">
+    <div class="panel-header">
+      <span class="panel-badge input" id="inputBadge">PLAIN TEXT</span>
+      <div class="panel-actions">
+        <button class="action-btn" onclick="pasteFromClipboard()" title="Paste">
+          &#128203;<span class="tooltip">Paste</span>
+        </button>
+        <button class="action-btn" onclick="clearAll()" title="Clear">
+          &#x2715;<span class="tooltip">Clear</span>
+        </button>
+      </div>
+    </div>
+    <div class="drop-overlay">
+      <div class="drop-zone" id="dropZone">
+        <div class="dz-icon">&#128229;</div>
+        <div class="dz-text">Drop a file here</div>
+        <div class="dz-hint">or click to browse</div>
+        <input type="file" id="fileInput" hidden>
+      </div>
+      <div class="editor-wrap">
+        <textarea id="inputArea" placeholder="Type or paste here…" oninput="convert()"></textarea>
+      </div>
+    </div>
+    <div class="panel-footer">
+      <span id="fileTag" style="display:none;color:var(--accent);font-weight:500;"></span>
+      <div class="char-count">
+        <span>Chars:</span><span class="val" id="inputChars">0</span>
+        <span style="margin-left:6px">Bytes:</span><span class="val" id="inputBytes">0</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== SWAP ===== -->
+  <div class="swap-col">
+    <button class="swap-btn" onclick="swapAll()" title="Swap panels (Ctrl+S)">&#x21C4;</button>
+    <span class="key-hint">Ctrl+S</span>
+  </div>
+
+  <!-- ===== OUTPUT PANEL ===== -->
+  <div class="panel" id="panelOutput">
+    <div class="panel-header">
+      <span class="panel-badge output" id="outputBadge">BASE64</span>
+      <div class="panel-actions">
+        <button class="action-btn" id="copyBtn" onclick="copyOutput()" title="Copy">
+          &#128206;<span class="tooltip">Copy</span>
+        </button>
+        <button class="action-btn" onclick="downloadOutput()" title="Download">
+          &#128190;<span class="tooltip">Download</span>
+        </button>
+      </div>
+    </div>
+    <div class="editor-wrap">
+      <textarea id="outputArea" placeholder="Result will appear here…" readonly></textarea>
+    </div>
+    <div class="panel-footer">
+      <span style="font-size:.65rem;opacity:.5" id="encodingNote">UTF-8 encoding</span>
+      <div class="char-count">
+        <span>Chars:</span><span class="val" id="outputChars">0</span>
+        <span style="margin-left:6px">Bytes:</span><span class="val" id="outputBytes">0</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="status-bar">
+  <div class="status-pill" id="statusPill">
+    <span class="status-dot ok" id="statusDot"></span>
+    <span id="statusText">Ready</span>
+  </div>
+</div>
+
+<div class="toast" id="toast"><span class="emoji"></span><span class="msg"></span></div>
+
+<script>
+/* =====================================================
+   Base64 Codec — Claude Code Edition
+   ===================================================== */
+
+// ===== State =====
+let state = {
+  direction: 'encode',   // 'encode' | 'decode'
+  mode: 'text',          // 'text' | 'file'
+  file: null,            // { name, size, base64 }
+};
+
+// ===== DOM refs =====
+const $ = id => document.getElementById(id);
+const inputArea  = $('inputArea');
+const outputArea = $('outputArea');
+const dropZone   = $('dropZone');
+const fileInput  = $('fileInput');
+const fileTag    = $('fileTag');
+const statusPill = $('statusPill');
+const statusText = $('statusText');
+const statusDot  = $('statusDot');
+const toast      = $('toast');
+
+// ===== UTF-8 safe Base64 via escape/unescape =====
+function utf8ToBase64(str) {
+  let b64 = btoa(unescape(encodeURIComponent(str)));
+  if ($('urlSafe').checked) b64 = b64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  if ($('lineWrap').checked) b64 = b64.replace(/(.{76})/g, '$1\n').trim();
+  return b64;
+}
+
+function base64ToUtf8(b64) {
+  b64 = b64.replace(/-/g, '+').replace(/_/g, '/');
+  while (b64.length % 4) b64 += '=';
+  b64 = b64.replace(/\s/g, '');
+  return decodeURIComponent(escape(atob(b64)));
+}
+
+function getInputBytes(str) {
+  return new Blob([str]).size;
+}
+
+// ===== Convert =====
+let convertTimer = null;
+function convert() {
+  // Debounce for very fast typists
+  clearTimeout(convertTimer);
+  convertTimer = window.setTimeout(_convert, state.mode === 'file' ? 0 : 50);
+
+  // Update char counts immediately
+  updateCounts();
+}
+
+function _convert() {
+  const input = inputArea.value;
+
+  if (!input && !state.file) {
+    outputArea.value = '';
+    showStatus('Ready', '');
+    updateCounts();
+    return;
+  }
+
+  try {
+    if (state.direction === 'encode') {
+      if (state.mode === 'file' && state.file) {
+        outputArea.value = state.file.base64;
+      } else {
+        outputArea.value = utf8ToBase64(input);
+      }
+      showStatus('Encoded successfully', 'success');
+    } else {
+      // decode
+      if (state.mode === 'file') {
+        // In file mode with decode, offer download
+        if (state.file) {
+          outputArea.value = '[Binary file — use Download button to save]';
+        } else if (input) {
+          try {
+            downloadDecodedFile(input);
+            showStatus('File decoded & downloading…', 'success');
+          } catch (e) { throw e; }
+        }
+      } else {
+        outputArea.value = base64ToUtf8(input);
+        showStatus('Decoded successfully', 'success');
+      }
+    }
+  } catch (e) {
+    outputArea.value = '';
+    showStatus('Invalid input: ' + (state.direction === 'decode' ? 'not valid Base64' : 'encoding error'), 'error');
+  }
+  updateCounts();
+}
+
+function updateCounts() {
+  $('inputChars').textContent = inputArea.value.length.toLocaleString();
+  $('inputBytes').textContent = getInputBytes(inputArea.value).toLocaleString();
+  $('outputChars').textContent = outputArea.value.length.toLocaleString();
+  $('outputBytes').textContent = getInputBytes(outputArea.value).toLocaleString();
+}
+
+// ===== Status =====
+let statusTimeout = null;
+function showStatus(msg, type) {
+  clearTimeout(statusTimeout);
+  statusPill.className = 'status-pill show ' + (type || '');
+  statusDot.className = 'status-dot ' + (type === 'error' ? 'err' : 'ok');
+  statusText.textContent = msg;
+  if (type === 'success') {
+    statusTimeout = setTimeout(() => statusPill.classList.remove('show'), 2500);
+  }
+}
+
+// ===== Toast =====
+function showToast(emoji, msg) {
+  toast.querySelector('.emoji').textContent = emoji;
+  toast.querySelector('.msg').textContent = msg;
+  toast.classList.add('show');
+  setTimeout(() => toast.classList.remove('show'), 1800);
+}
+
+// ===== Copy =====
+function copyOutput() {
+  const val = outputArea.value;
+  if (!val) return;
+  navigator.clipboard.writeText(val).then(() => {
+    const btn = $('copyBtn');
+    btn.classList.add('done');
+    showToast('&#10003;', 'Copied to clipboard');
+    setTimeout(() => btn.classList.remove('done'), 1500);
+  }).catch(() => showToast('&#10060;', 'Copy failed'));
+}
+
+// ===== Download output =====
+function downloadOutput() {
+  const val = outputArea.value;
+  if (!val) return;
+  let blob, ext;
+  if (state.direction === 'decode' && state.file) {
+    // Decode the base64 to binary
+    const b64 = (state.file && state.file.base64) || inputArea.value.replace(/\s/g,'');
+    const binary = atob(b64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    blob = new Blob([bytes]);
+    ext = state.file ? '.' + (state.file.name.split('.').pop() || 'bin') : '.bin';
+  } else {
+    blob = new Blob([val], { type: 'text/plain;charset=utf-8' });
+    ext = state.direction === 'encode' ? '.b64.txt' : '.txt';
+  }
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = (state.file ? state.file.name.replace(/\.[^.]+$/, '') : 'output') + ext;
+  a.click();
+  URL.revokeObjectURL(url);
+  showToast('&#128190;', 'File downloaded');
+}
+
+// ===== Download decoded file from input =====
+function downloadDecodedFile(base64Str) {
+  const b64 = base64Str.replace(/\s/g, '');
+  const binary = atob(b64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  const blob = new Blob([bytes]);
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'decoded_file';
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+// ===== Paste =====
+async function pasteFromClipboard() {
+  try {
+    const text = await navigator.clipboard.readText();
+    if (text) {
+      inputArea.value = text;
+      convert();
+      showToast('&#128203;', 'Pasted from clipboard');
+    }
+  } catch {
+    showToast('&#10060;', 'Cannot access clipboard');
+  }
+}
+
+// ===== Clear =====
+function clearAll() {
+  inputArea.value = '';
+  outputArea.value = '';
+  state.file = null;
+  fileTag.style.display = 'none';
+  fileInput.value = '';
+  updateCounts();
+  showStatus('Cleared', '');
+}
+
+// ===== Swap =====
+function swapAll() {
+  // Swap direction
+  state.direction = state.direction === 'encode' ? 'decode' : 'encode';
+  updateModeButtons();
+
+  // Swap content
+  const tmp = inputArea.value;
+  inputArea.value = outputArea.value;
+  outputArea.value = '';
+
+  // Flash the input panel
+  $('panelInput').classList.add('flash');
+  setTimeout(() => $('panelInput').classList.remove('flash'), 500);
+
+  updateBadges();
+  convert();
+  showToast('&#x21C4;', 'Swapped');
+}
+
+// ===== Mode switching =====
+function setMode(mode) {
+  state.mode = mode;
+  updateModeButtons();
+  dropZone.classList.toggle('show', mode === 'file');
+  inputArea.classList.toggle('hidden', mode === 'file');
+  if (mode === 'file' && state.file) {
+    fileTag.style.display = 'block';
+  } else if (mode === 'text') {
+    state.file = null;
+    fileTag.style.display = 'none';
+    fileInput.value = '';
+  }
+  updateBadges();
+  convert();
+}
+
+function setDirection(dir) {
+  state.direction = dir;
+  updateModeButtons();
+  updateBadges();
+  convert();
+}
+
+function updateModeButtons() {
+  document.querySelectorAll('#dirGroup .seg-btn').forEach(b => {
+    b.classList.toggle('active', b.dataset.dir === state.direction);
+  });
+  document.querySelectorAll('#modeGroup .seg-btn').forEach(b => {
+    b.classList.toggle('active', b.dataset.mode === state.mode);
+  });
+}
+
+function updateBadges() {
+  if (state.direction === 'encode') {
+    $('inputBadge').textContent = state.mode === 'file' ? 'FILE INPUT' : 'PLAIN TEXT';
+    $('outputBadge').textContent = 'BASE64';
+    inputArea.placeholder = state.mode === 'file' ? 'Select a file below…' : 'Type or paste here…';
+  } else {
+    $('inputBadge').textContent = 'BASE64';
+    $('outputBadge').textContent = state.mode === 'file' ? 'FILE OUTPUT' : 'PLAIN TEXT';
+    inputArea.placeholder = 'Paste Base64 string here…';
+  }
+  $('encodingNote').textContent = state.direction === 'encode' ? 'UTF-8 → Base64' : 'Base64 → UTF-8';
+}
+
+// ===== File handling =====
+dropZone.addEventListener('click', () => fileInput.click());
+dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.classList.add('dragover'); });
+dropZone.addEventListener('dragleave', () => dropZone.classList.remove('dragover'));
+dropZone.addEventListener('drop', e => {
+  e.preventDefault();
+  dropZone.classList.remove('dragover');
+  if (e.dataTransfer.files.length) handleFile(e.dataTransfer.files[0]);
+});
+fileInput.addEventListener('change', e => {
+  if (e.target.files.length) handleFile(e.target.files[0]);
+});
+
+// Also support drag & drop on the entire input panel
+$('panelInput').addEventListener('dragover', e => { e.preventDefault(); });
+$('panelInput').addEventListener('drop', e => {
+  e.preventDefault();
+  if (e.dataTransfer.files.length) {
+    setMode('file');
+    handleFile(e.dataTransfer.files[0]);
+  }
+});
+
+function handleFile(file) {
+  const reader = new FileReader();
+  reader.onload = e => {
+    const b64 = e.target.result.split(',')[1];
+    const fullB64 = e.target.result; // data:...;base64,...
+    state.file = { name: file.name, size: file.size, base64: b64, fullDataUrl: fullB64 };
+    fileTag.textContent = '📎 ' + file.name + ' (' + formatSize(file.size) + ')';
+    fileTag.style.display = 'block';
+    inputArea.value = state.direction === 'decode' ? b64 : '[' + file.name + ']';
+    showStatus('File loaded: ' + file.name, 'success');
+    convert();
+  };
+  reader.readAsDataURL(file);
+}
+
+function formatSize(b) {
+  if (b < 1024) return b + ' B';
+  if (b < 1048576) return (b / 1024).toFixed(1) + ' KB';
+  return (b / 1048576).toFixed(2) + ' MB';
+}
+
+// ===== Keyboard shortcuts =====
+document.addEventListener('keydown', e => {
+  // Ctrl+S: Swap
+  if ((e.ctrlKey || e.metaKey) && e.key === 's') {
+    e.preventDefault();
+    swapAll();
+  }
+  // Ctrl+D: toggle direction
+  if ((e.ctrlKey || e.metaKey) && e.key === 'd' && !e.shiftKey) {
+    e.preventDefault();
+    state.direction = state.direction === 'encode' ? 'decode' : 'encode';
+    updateModeButtons();
+    updateBadges();
+    convert();
+    showToast('&#128260;', 'Switched to ' + (state.direction === 'encode' ? 'Encode' : 'Decode'));
+  }
+  // Ctrl+Shift+C: copy
+  if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key === 'C') {
+    e.preventDefault();
+    copyOutput();
+  }
+});
+
+// ===== Segmented control clicks =====
+document.querySelectorAll('#dirGroup .seg-btn').forEach(btn => {
+  btn.addEventListener('click', () => setDirection(btn.dataset.dir));
+});
+document.querySelectorAll('#modeGroup .seg-btn').forEach(btn => {
+  btn.addEventListener('click', () => setMode(btn.dataset.mode));
+});
+
+// ===== Init =====
+updateBadges();
+showStatus('Ready — start typing or paste Base64', '');
+</script>
+
+</body>
+</html>
